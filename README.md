@@ -1,0 +1,189 @@
+# bettbox-compatible-test-bin
+
+Bettbox **滚动 `-test` 渠道**的 Arch 软件包，以 `bettbox-compatible-pre-bin` 为蓝本。
+
+与 `-pre` 渠道不同，上游的 `-test` tag **不发布 GitHub release**：
+`.github/workflows/build.yaml` 仅在 `SHOULD_RELEASE` 为真时才调用
+`softprops/action-gh-release`，而该条件要求 ref 要么无预发布后缀、要么含 `pre`。
+`v1.19.4-test` 两者皆非，因此构建产物**仅存在于 GitHub Actions artifact 中**。
+
+这决定了本包的设计：
+
+| | `-pre` 渠道 | `-test` 渠道（本包） |
+|---|---|---|
+| source | `github.com/…/releases/download/…` | `api.github.com/…/actions/artifacts/<id>/zip` |
+| 鉴权 | 无 | **需要 GitHub token** |
+| DLAGENT | makepkg.conf 默认 | `gh-artifact-dl.sh`（自定义） |
+| 版本标识 | tag（`v1.19.4-pre1`） | Actions `run_number` + `run_attempt` |
+
+## 版本方案：`pkgver` 承载 run，`pkgrel` 承载 attempt
+
+上游有两个行为决定了这一拆分方式。
+
+**其一，`-test` tag 是滚动 tag。** 上游会反复推送同一个 tag 名，故一个 tag 对应
+多个 CI run（`v1.19.4-test` 已被推送 8 次）。标识一次构建的是 CI run，而非 tag。
+
+**其二，重跑 workflow 不会产生新的 `run_number`。** GitHub 固定 `run_id` 与
+`run_number`，只递增 `run_attempt`。上游最近 100 个 run 中有 10 个是重跑，可实测：
+
+```
+run_number=651 attempt=3 run_id=35670367940 tag=v1.19.3-test
+run_number=673 attempt=2 run_id=36437496971 tag=v1.19.4-pre1
+run_number=677 attempt=3 run_id=36995001070 tag=v1.19.4-test
+```
+
+而重跑会以**全新的 artifact id** 重新上传，因此即便 run 号未变，字节也可能不同。
+所以：
+
+| | 取值 | 含义 |
+|---|---|---|
+| `pkgver` | `1.19.4test677` | 上游版本 + Actions `run_number` |
+| `pkgrel` | `3` | Actions `run_attempt` |
+
+这也契合 Arch 惯例：不同 run 产出的确实是不同的上游字节，属于 `pkgver` 变更；
+`pkgrel` 则空出来，留给字节不变的纯打包改动。
+
+`vercmp` 对两段均按**数值**比较，因此不存在字符串比较陷阱：
+
+```
+vercmp 1.19.4test99  1.19.4test100   # -1   （而非字典序的 "100" < "99"）
+vercmp 1.19.4test677 1.19.4test1000  # -1
+vercmp 1.19.4test677 1.19.10test1    # -1   （4 < 10）
+vercmp 1.19.4test677-3 1.19.4test677-4 # -1
+vercmp 1.19.4test677-9 1.19.4test677-10 # -1
+```
+
+上游真实序列也单调递增：
+
+```
+1.19.2test640-2 < 1.19.3test649-1 < 1.19.3test651-3 < 1.19.3test658-1
+                 < 1.19.4test665-1 < 1.19.4test674-1 < 1.19.4test677-3
+```
+
+需注意一个副作用：因 run 号位于 `pkgver` 中，重跑一个*较旧*的 run 会产生低于当前
+已装版本的版本号。`update-source.sh` 检测到这种情况会告警，而非让 `--apply`
+静默写入一个降级。
+
+另外 `1.19.4test677` 排在纯 `1.19.4` **之下**，故将来出正式版时不会被 pacman
+判定为降级。
+
+## 文件说明
+
+| 文件 | 用途 |
+|---|---|
+| `PKGBUILD` | 软件包本体 |
+| `gh-artifact-dl.sh` | 自定义 `DLAGENT`；仅对 `api.github.com` 注入 GitHub token |
+| `update-source.sh` | 由 tag 解析出 source URL 与 sha256，并回写 PKGBUILD |
+| `.github-token` | token 文件（已 gitignore，权限 600，**切勿提交**） |
+| `restart-bettbox.hook` | libalpm hook，升级后重启应用 |
+| `99-bettbox.rules` | polkit 规则；装入 `/usr/share/polkit-1/rules.d/`，让 core 调 resolvectl 时不必每个 D-Bus action 都弹一次授权 |
+| `bettbox.install` | 本包的 `.INSTALL`，与 `bettbox-pre-bin` 等四个 pre 包逐字相同：安装/升级时以 root 应用 capabilities |
+
+### 关于这两个上游文件
+
+`99-bettbox.rules` 逐字取自上游 `linux/packaging/arch/`，不在 PKGBUILD 里下载，而是作为本地文件随包
+维护。`bettbox.install` 则是本地维护的精简版，**不再逐字取自上游**——与四个 pre 包保持一致：只保留施加
+capabilities 这一步，直接调用 `/usr/bin/setcap`，去掉上游在 setcap 不可用时退回 `chmod +sx` 的分支
+（那正是要避免的 setuid 方案），也去掉上游在 `post_install` 里写 polkit 规则、`post_remove` 里再删一遍
+的逻辑（规则已是包文件，由 pacman 负责卸载）。
+
+两者都放在包目录里而非下载，原因同上：makepkg 从 `$startdir` 拷 `.INSTALL`，`$srcdir` 里的副本会被忽略。
+
+刷新 `99-bettbox.rules`：
+
+```bash
+base=https://raw.githubusercontent.com/appshubcc/Bettbox/<sha>/linux/packaging/arch
+curl -fsSL -o 99-bettbox.rules "$base/99-bettbox.rules"
+updpkgsums         # 重新生成 sha256sums
+```
+
+`<sha>` 必须包含 `linux/packaging/arch/`。若上游将来改动 `bettbox.install`，需手动比对后再决定是否跟进。
+
+## 准备
+
+```bash
+gh auth token > .github-token
+chmod 600 .github-token
+```
+
+token 只需对本仓库的 Actions artifact 有读权限——传统 PAT 用 `repo` scope，
+fine-grained PAT 勾选 *Actions: read* 即可。本机已有的凭据同样可用，例如
+`export BETTBOX_GH_TOKEN=$(gh auth token)`。
+
+## 更新
+
+```bash
+./update-source.sh                     # 按 PKGBUILD 的 pkgver 推导 tag，仅打印结果
+./update-source.sh -t v1.19.5-test     # 指定 tag
+./update-source.sh -t v1.19.5-test -l  # 列出该 tag 下成功的 run
+./update-source.sh --apply             # 将 pkgver/pkgrel/_artifact_id/sha256 写入 PKGBUILD
+makepkg --printsrcinfo > .SRCINFO
+```
+
+`--apply` 会取该 tag 下最新的成功 run，定位
+`Bettbox-<ver>-linux-amd64-compatible.deb` artifact，下载后计算摘要，然后改写
+PKGBUILD 中的四个值并逐条校验是否确实命中。`artifact_id` 本身不可变，故同一
+`pkgver-pkgrel` 始终指向同一份字节。
+
+```bash
+$ ./update-source.sh -t v1.19.4-test
+  tag               v1.19.4-test
+  run_number        677 (-> pkgver)
+  run_attempt       3 (-> pkgrel)
+  run_id            36995001070
+  created           2026-10-02T10:21:17Z
+  artifact          Bettbox-1.19.4-linux-amd64-compatible.deb
+  artifact_id       11223121809
+  size              45226076 bytes
+  payload           Debian binary package (format 2.0), with control.tar.zst, data compression zst
+
+  pkgver=1.19.4test677
+  pkgrel=3
+  _artifact_id=11223121809
+  sha256sums_x86_64=('d97096517be646817e0acf542795f0728eabbc4441f354ef3422e9498bfc0224')
+```
+
+## 构建
+
+```bash
+makepkg -sf
+```
+
+已实测通过：DLAGENT 正常鉴权，文件落入 `$SRCDEST`，`sha256sums_x86_64` 校验通过。
+
+装后效果：core 是 `root:root` 的 **0755**，由 `.INSTALL` 在安装时以 root 应用
+`cap_net_admin,cap_net_bind_service,cap_net_raw` —— 即**纯 capabilities 方案**，运行时是普通用户身份
+（`euid 1000`、`CapEff 0x3400`），不需要 setuid。若 core 带 setuid，它会在 `execve` 时优先，进程仍以
+root 运行，那些 caps 反而失效。
+
+注意钉住的那个 `.deb` 载荷里 core **确实**带 setuid+setgid（那次 run 早于上游 `69d86271` 移除它们），
+所以这里**不依赖**载荷的 mode 是否干净。`package()` 里的 `cp -Pr` 用的是大写 `-P`
+（`--no-dereference`，不跟随符号链接），并非 `-p`（`--preserve`），因此不保留 mode，落地即为 0755 ——
+这也是四个 pre 包同样无需额外 `chmod` 的原因。
+
+`/usr/share/polkit-1/rules.d/99-bettbox.rules` 解决的是"开 TUN 要连弹 3～4 次授权"——core 以普通用户身份
+调 systemd-resolved 的 D-Bus 写接口需要授权，这条规则让 `org.freedesktop.resolve1.*` 对活动本地会话免密。
+
+GitHub artifact API 会**原样返回**上传的 `.deb`（上游以 `archive: false` 上传），
+因此无需解压步骤，且多次下载字节稳定——这正是可以钉死 sha256 的前提。
+
+## 注意事项与已知限制
+
+- **无法提交 AUR。** source 需要 token，别人无法构建。请放在本地仓库或 GURU。
+- **`namcap` 会报 `$startdir`。** `DLAGENTS` 必须以绝对路径引用随包分发的下载器
+  （makepkg 以 `cwd=$SRCDEST` 调用 DLAGENT），这会触发 namcap 的 `invalidstartdir`
+  规则。PKGBUILD 文件没有内联豁免机制，请用 `namcap -e invalidstartdir PKGBUILD`。
+  除该项外检查全部通过。
+- **artifact 会过期。** GitHub 按仓库保留策略清理（默认 90 天），过期后旧的
+  `pkgver-pkgrel` 无法再重建。实际上只有较近的 run 还能重建——若需长期留存，
+  请自行镜像该 `.deb`。
+- **钉住的 `_artifact_id` 可能失效。** 由于重跑会以新的 artifact id 重新上传，
+  重跑之前钉下的 id 将不再对应当前构建。上游每次重跑后需重新执行
+  `update-source.sh --apply`；新的 attempt 会抬高 `pkgrel`，pacman 会将其识别为
+  一次正常升级。
+- **上游二进制固有告警。** 对构建产物跑 `namcap` 会报缺少 FULL RELRO / PIE、
+  RUNPATH 指向 CI 工作区（`/home/runner/work/Bettbox/…`）、缺少 `so:` 依赖等。
+  这些均来自预编译的 Flutter bundle，与 `bettbox-compatible-pre-bin` 一致，
+  不重编上游无法修复。
+- **未提供 `.nvchecker.toml`。** nvchecker 的 GitHub source 只能跟踪 release tag，
+  无法将 tag 映射到 Actions `run_number`，故该职责由 `update-source.sh` 承担。

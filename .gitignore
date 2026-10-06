@@ -1,0 +1,11 @@
+# GitHub token used by gh-artifact-dl.sh / update-source.sh.
+# Needs read access to this repository's Actions artifacts (repo scope for a
+# classic PAT, or "Actions: read" for a fine-grained one).
+.github-token
+
+# Build artifacts
+*.deb
+*.pkg.tar.*
+pkg/
+src/
+PKGBUILD.bak
