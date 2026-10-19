@@ -5,7 +5,7 @@ Bettbox **滚动 `-test` 渠道**的 Arch 软件包，以 `bettbox-compatible-pr
 与 `-pre` 渠道不同，上游的 `-test` tag **不发布 GitHub release**：
 `.github/workflows/build.yaml` 仅在 `SHOULD_RELEASE` 为真时才调用
 `softprops/action-gh-release`，而该条件要求 ref 要么无预发布后缀、要么含 `pre`。
-`v1.19.4-test` 两者皆非，因此构建产物**仅存在于 GitHub Actions artifact 中**。
+`v1.19.7-test` 两者皆非，因此构建产物**仅存在于 GitHub Actions artifact 中**。
 
 这决定了本包的设计：
 
@@ -16,12 +16,33 @@ Bettbox **滚动 `-test` 渠道**的 Arch 软件包，以 `bettbox-compatible-pr
 | DLAGENT | makepkg.conf 默认 | `gh-artifact-dl.sh`（自定义） |
 | 版本标识 | tag（`v1.19.4-pre1`） | Actions `run_number` + `run_attempt` |
 
+## 打包结构（已跟随上游 1.19.5+ 的改动）
+
+上游自 `69d86271`（*Optimize Linux packaging and setcap support*）起改变了 Linux 打包结构，
+本包随之调整：
+
+- **polkit 规则不再由本包自带。** 上游把规则从 `linux/packaging/arch/99-bettbox.rules` 移到了
+  `linux/packaging/polkit/90-bettbox.rules`，并**打进 `.deb` 载荷**。本包因此删掉了自带的
+  `99-bettbox.rules`，改为直接安装载荷里的
+  `usr/share/polkit-1/rules.d/90-bettbox.rules`。
+- **不再需要补 `StartupWMClass`。** 上游的 `.desktop` 现在自带
+  `StartupWMClass=com.appshub.bettbox`（第 11 行），`prepare()` 只做 `Exec`/`Icon` 重命名。
+- **TUN 授权改用 capabilities。** 由 `bettbox.install` 在安装/升级时以 root 执行
+  `setcap cap_net_admin,cap_net_bind_service,cap_net_raw=+ep`，不再用 setuid。
+- `depends` 补上 `libayatana-indicator`。
+
+对应 AUR `bettbox-compatible-pre-bin` 的 `a13ec0a`（引入 setcap + polkit）与 `68dc9cf`
+（改为安装上游载荷里的 `90-bettbox.rules`）。
+
+这也是本包不能停留在 1.19.4 的原因：那次构建在 `69d86271` 之前，载荷里既没有 polkit 规则，
+`.desktop` 也没有 `StartupWMClass`——只能自带规则再手补一行，那属于旧结构。
+
 ## 版本方案：`pkgver` 承载 run，`pkgrel` 承载 attempt
 
 上游有两个行为决定了这一拆分方式。
 
 **其一，`-test` tag 是滚动 tag。** 上游会反复推送同一个 tag 名，故一个 tag 对应
-多个 CI run（`v1.19.4-test` 已被推送 8 次）。标识一次构建的是 CI run，而非 tag。
+多个 CI run（例如 `v1.19.4-test` 就被推送过 8 次）。标识一次构建的是 CI run，而非 tag。
 
 **其二，重跑 workflow 不会产生新的 `run_number`。** GitHub 固定 `run_id` 与
 `run_number`，只递增 `run_attempt`。上游最近 100 个 run 中有 10 个是重跑，可实测：
@@ -37,8 +58,8 @@ run_number=677 attempt=3 run_id=36995001070 tag=v1.19.4-test
 
 | | 取值 | 含义 |
 |---|---|---|
-| `pkgver` | `1.19.4test677` | 上游版本 + Actions `run_number` |
-| `pkgrel` | `3` | Actions `run_attempt` |
+| `pkgver` | `1.19.7test694` | 上游版本 + Actions `run_number` |
+| `pkgrel` | `1` | Actions `run_attempt` |
 
 这也契合 Arch 惯例：不同 run 产出的确实是不同的上游字节，属于 `pkgver` 变更；
 `pkgrel` 则空出来，留给字节不变的纯打包改动。
@@ -58,13 +79,15 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 ```
 1.19.2test640-2 < 1.19.3test649-1 < 1.19.3test651-3 < 1.19.3test658-1
                  < 1.19.4test665-1 < 1.19.4test674-1 < 1.19.4test677-3
+                 < 1.19.5test683-1 < 1.19.6test688-1 < 1.19.6test691-1
+                 < 1.19.7test694-1
 ```
 
 需注意一个副作用：因 run 号位于 `pkgver` 中，重跑一个*较旧*的 run 会产生低于当前
 已装版本的版本号。`update-source.sh` 检测到这种情况会告警，而非让 `--apply`
 静默写入一个降级。
 
-另外 `1.19.4test677` 排在纯 `1.19.4` **之下**，故将来出正式版时不会被 pacman
+另外 `1.19.7test694` 排在纯 `1.19.7` **之下**，故将来出正式版时不会被 pacman
 判定为降级。
 
 ## 文件说明
@@ -76,28 +99,18 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 | `update-source.sh` | 由 tag 解析出 source URL 与 sha256，并回写 PKGBUILD |
 | `.github-token` | token 文件（已 gitignore，权限 600，**切勿提交**） |
 | `restart-bettbox.hook` | libalpm hook，升级后重启应用 |
-| `99-bettbox.rules` | polkit 规则；装入 `/usr/share/polkit-1/rules.d/`，让 core 调 resolvectl 时不必每个 D-Bus action 都弹一次授权 |
-| `bettbox.install` | 本包的 `.INSTALL`，与 `bettbox-pre-bin` 等四个 pre 包逐字相同：安装/升级时以 root 应用 capabilities |
+| `bettbox.install` | 本包的 `.INSTALL`，与 `bettbox-compatible-pre-bin` 逐字相同：安装/升级时以 root 应用 capabilities |
 
-### 关于这两个上游文件
+### 关于 `bettbox.install`
 
-`99-bettbox.rules` 逐字取自上游 `linux/packaging/arch/`，不在 PKGBUILD 里下载，而是作为本地文件随包
-维护。`bettbox.install` 则是本地维护的精简版，**不再逐字取自上游**——与四个 pre 包保持一致：只保留施加
-capabilities 这一步，直接调用 `/usr/bin/setcap`，去掉上游在 setcap 不可用时退回 `chmod +sx` 的分支
-（那正是要避免的 setuid 方案），也去掉上游在 `post_install` 里写 polkit 规则、`post_remove` 里再删一遍
-的逻辑（规则已是包文件，由 pacman 负责卸载）。
+polkit 规则现已来自上游载荷（见上面的「打包结构」），本包不再自带规则文件。`bettbox.install` 仍是本地维护的
+精简版，**不逐字取自上游**——与几个 pre 包保持一致：只保留施加 capabilities 这一步，直接调用
+`/usr/bin/setcap`；去掉上游在 setcap 不可用时退回 `chmod +sx` 的分支（那正是要避免的 setuid 方案），
+也去掉上游在 `post_install` 里写 polkit 规则、`post_remove` 里再删一遍的逻辑（规则已是包文件，由 pacman
+负责卸载）。
 
-两者都放在包目录里而非下载，原因同上：makepkg 从 `$startdir` 拷 `.INSTALL`，`$srcdir` 里的副本会被忽略。
-
-刷新 `99-bettbox.rules`：
-
-```bash
-base=https://raw.githubusercontent.com/appshubcc/Bettbox/<sha>/linux/packaging/arch
-curl -fsSL -o 99-bettbox.rules "$base/99-bettbox.rules"
-updpkgsums         # 重新生成 sha256sums
-```
-
-`<sha>` 必须包含 `linux/packaging/arch/`。若上游将来改动 `bettbox.install`，需手动比对后再决定是否跟进。
+它放在包目录里而非下载：makepkg 从 `$startdir` 拷 `.INSTALL`，`$srcdir` 里的副本会被忽略。若上游将来改动
+它，需手动比对后再决定是否跟进。
 
 ## 准备
 
@@ -114,8 +127,8 @@ fine-grained PAT 勾选 *Actions: read* 即可。本机已有的凭据同样可�
 
 ```bash
 ./update-source.sh                     # 按 PKGBUILD 的 pkgver 推导 tag，仅打印结果
-./update-source.sh -t v1.19.5-test     # 指定 tag
-./update-source.sh -t v1.19.5-test -l  # 列出该 tag 下成功的 run
+./update-source.sh -t v1.19.7-test     # 指定 tag
+./update-source.sh -t v1.19.7-test -l  # 列出该 tag 下成功的 run
 ./update-source.sh --apply             # 将 pkgver/pkgrel/_artifact_id/sha256 写入 PKGBUILD
 makepkg --printsrcinfo > .SRCINFO
 ```
@@ -126,21 +139,21 @@ PKGBUILD 中的四个值并逐条校验是否确实命中。`artifact_id` 本身
 `pkgver-pkgrel` 始终指向同一份字节。
 
 ```bash
-$ ./update-source.sh -t v1.19.4-test
-  tag               v1.19.4-test
-  run_number        677 (-> pkgver)
-  run_attempt       3 (-> pkgrel)
-  run_id            36995001070
-  created           2026-10-02T10:21:17Z
-  artifact          Bettbox-1.19.4-linux-amd64-compatible.deb
-  artifact_id       11223121809
-  size              45226076 bytes
+$ ./update-source.sh -t v1.19.7-test
+  tag               v1.19.7-test
+  run_number        694 (-> pkgver)
+  run_attempt       1 (-> pkgrel)
+  run_id            38921499528
+  created           2026-10-16T15:08:33Z
+  artifact          Bettbox-1.19.7-linux-amd64-compatible.deb
+  artifact_id       12054768678
+  size              42979348 bytes
   payload           Debian binary package (format 2.0), with control.tar.zst, data compression zst
 
-  pkgver=1.19.4test677
-  pkgrel=3
-  _artifact_id=11223121809
-  sha256sums_x86_64=('d97096517be646817e0acf542795f0728eabbc4441f354ef3422e9498bfc0224')
+  pkgver=1.19.7test694
+  pkgrel=1
+  _artifact_id=12054768678
+  sha256sums_x86_64=('eb0b996f0db9663d1a39b71eacb85cbe7abe56b5fb98e9a1f9734149ec56895d')
 ```
 
 ## 构建
@@ -156,13 +169,15 @@ makepkg -sf
 （`euid 1000`、`CapEff 0x3400`），不需要 setuid。若 core 带 setuid，它会在 `execve` 时优先，进程仍以
 root 运行，那些 caps 反而失效。
 
-注意钉住的那个 `.deb` 载荷里 core **确实**带 setuid+setgid（那次 run 早于上游 `69d86271` 移除它们），
-所以这里**不依赖**载荷的 mode 是否干净。`package()` 里的 `cp -Pr` 用的是大写 `-P`
-（`--no-dereference`，不跟随符号链接），并非 `-p`（`--preserve`），因此不保留 mode，落地即为 0755 ——
-这也是四个 pre 包同样无需额外 `chmod` 的原因。
+上游自 `69d86271` 起已把 core 的 setuid/setgid 从载荷里去掉，现在下载到的就是 0755；即便如此这里也
+**不依赖**载荷的 mode 是否干净——`package()` 里的 `cp -Pr` 用的是大写 `-P`（`--no-dereference`，
+不跟随符号链接），并非 `-p`（`--preserve`），因此不保留 mode，落地恒为 0755。这也是几个 pre 包同样无需
+额外 `chmod` 的原因。
 
-`/usr/share/polkit-1/rules.d/99-bettbox.rules` 解决的是"开 TUN 要连弹 3～4 次授权"——core 以普通用户身份
-调 systemd-resolved 的 D-Bus 写接口需要授权，这条规则让 `org.freedesktop.resolve1.*` 对活动本地会话免密。
+`/usr/share/polkit-1/rules.d/90-bettbox.rules`（**由上游载荷自带**，见上面的「打包结构」）解决的是
+"开 TUN 要连弹 3～4 次授权"——core 以普通用户身份调 systemd-resolved 的 D-Bus 写接口需要授权，这条规则让
+`org.freedesktop.resolve1.set-domains` / `set-dns-servers` / `set-default-route` / `revert` 对活动
+本地会话免密。
 
 GitHub artifact API 会**原样返回**上传的 `.deb`（上游以 `archive: false` 上传），
 因此无需解压步骤，且多次下载字节稳定——这正是可以钉死 sha256 的前提。

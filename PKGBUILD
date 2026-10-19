@@ -13,8 +13,8 @@ _pkgname=Bettbox
 # ids, which is what pkgrel tracks. vercmp orders both numerically, so 1.19.4
 # < 1.19.5 and test99 < test100. Bump pkgrel further for packaging-only changes.
 # Refresh all four values with update-source.sh.
-pkgver=1.19.4test677
-pkgrel=4
+pkgver=1.19.7test694
+pkgrel=1
 pkgdesc="Multi-platform Mihomo (Clash Meta) proxy client, rolling test channel from"
 pkgdesc+=" GitHub Actions artifacts (GOAMD64=v1)"
 arch=('x86_64')
@@ -56,29 +56,25 @@ DLAGENTS=(
     'scp::/usr/bin/scp -C %u %o'
 )
 
-source=("restart-bettbox.hook" "gh-artifact-dl.sh" "99-bettbox.rules" "bettbox.install")
+source=("restart-bettbox.hook" "gh-artifact-dl.sh" "bettbox.install")
 # Artifact id of the Linux amd64 "compatible" .deb from that CI run. The id is
 # immutable, so a given pkgver-pkgrel always resolves to the same bytes; refresh
 # it with update-source.sh.
-_artifact_id=11223121809
+_artifact_id=12054768678
 source_x86_64=(
     "${pkgname%-bin}-${pkgver}-${arch}.deb::https://api.github.com/repos/appshubcc/Bettbox/actions/artifacts/${_artifact_id}/zip"
 )
 sha256sums=('03d4aadb32c7a3876ac3dbafeb3d2ecd38b0fc87d19ff57d5dc46d452fd026a2'
             '68a86e0443e0cbb7c74756a57a5f9100b1a36582a39e93cd464dd276751f02b1'
-            'f1a21fce8675e6bd03565f56d21954e9c13991426bdc38368cd1b85f6893a593'
             'c6a494309939447475c29c83020d0ad19b12bed0b3f5aaae3c7c8b5f32942d2b')
-sha256sums_x86_64=('d97096517be646817e0acf542795f0728eabbc4441f354ef3422e9498bfc0224')
+sha256sums_x86_64=('eb0b996f0db9663d1a39b71eacb85cbe7abe56b5fb98e9a1f9734149ec56895d')
 install=bettbox.install
 
 prepare() {
     bsdtar -xf "${srcdir}/data."*
-    # Upstream already ships Categories=Network; (line 8), so only the missing
-    # StartupWMClass is inserted, right before StartupNotify=true (line 10).
     sed -i -e "
         s/Exec=${_pkgname}/Exec=${pkgname%-compatible-test-bin}/g
         s/Icon=${_pkgname}/Icon=${pkgname%-compatible-test-bin}/g
-        10i\StartupWMClass=com.appshub.bettbox
     " "${srcdir}/usr/share/applications/${_pkgname}.desktop"
 }
 
@@ -93,7 +89,8 @@ package() {
 
     install -Dm644 -t "${pkgdir}/usr/share/libalpm/hooks/" "${srcdir}/restart-bettbox.hook"
 
-    # Polkit rule for resolvectl command
-    install -Dm644 "${srcdir}/99-bettbox.rules" \
-        "${pkgdir}/usr/share/polkit-1/rules.d/99-bettbox.rules"
+    # Polkit rule for resolvectl command; the upstream deb carries it at
+    # usr/share/polkit-1/rules.d/, so the package ships that exact file.
+    install -Dm644 "${srcdir}/usr/share/polkit-1/rules.d/90-bettbox.rules" \
+        "${pkgdir}/usr/share/polkit-1/rules.d/90-bettbox.rules"
 }

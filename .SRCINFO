@@ -1,7 +1,7 @@
 pkgbase = bettbox-compatible-test-bin
 	pkgdesc = Multi-platform Mihomo (Clash Meta) proxy client, rolling test channel from GitHub Actions artifacts (GOAMD64=v1)
-	pkgver = 1.19.4test677
-	pkgrel = 4
+	pkgver = 1.19.7test694
+	pkgrel = 1
 	url = https://github.com/appshubcc/Bettbox
 	install = bettbox.install
 	arch = x86_64
@@ -11,7 +11,7 @@ pkgbase = bettbox-compatible-test-bin
 	depends = libayatana-indicator
 	depends = libkeybinder3
 	optdepends = polkit: for TUN authorization
-	provides = bettbox=1.19.4test677
+	provides = bettbox=1.19.7test694
 	conflicts = bettbox
 	conflicts = bettbox-bin
 	conflicts = bettbox-pre
@@ -23,13 +23,11 @@ pkgbase = bettbox-compatible-test-bin
 	options = !debug
 	source = restart-bettbox.hook
 	source = gh-artifact-dl.sh
-	source = 99-bettbox.rules
 	source = bettbox.install
 	sha256sums = 03d4aadb32c7a3876ac3dbafeb3d2ecd38b0fc87d19ff57d5dc46d452fd026a2
 	sha256sums = 68a86e0443e0cbb7c74756a57a5f9100b1a36582a39e93cd464dd276751f02b1
-	sha256sums = f1a21fce8675e6bd03565f56d21954e9c13991426bdc38368cd1b85f6893a593
 	sha256sums = c6a494309939447475c29c83020d0ad19b12bed0b3f5aaae3c7c8b5f32942d2b
-	source_x86_64 = bettbox-compatible-test-1.19.4test677-x86_64.deb::https://api.github.com/repos/appshubcc/Bettbox/actions/artifacts/11223121809/zip
-	sha256sums_x86_64 = d97096517be646817e0acf542795f0728eabbc4441f354ef3422e9498bfc0224
+	source_x86_64 = bettbox-compatible-test-1.19.7test694-x86_64.deb::https://api.github.com/repos/appshubcc/Bettbox/actions/artifacts/12054768678/zip
+	sha256sums_x86_64 = eb0b996f0db9663d1a39b71eacb85cbe7abe56b5fb98e9a1f9734149ec56895d
 
 pkgname = bettbox-compatible-test-bin
