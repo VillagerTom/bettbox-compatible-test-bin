@@ -58,7 +58,7 @@ run_number=677 attempt=3 run_id=36995001070 tag=v1.19.4-test
 
 | | 取值 | 含义 |
 |---|---|---|
-| `pkgver` | `1.19.7test694` | 上游版本 + Actions `run_number` |
+| `pkgver` | `1.19.8test700` | 上游版本 + Actions `run_number` |
 | `pkgrel` | `1` | Actions `run_attempt` |
 
 这也契合 Arch 惯例：不同 run 产出的确实是不同的上游字节，属于 `pkgver` 变更；
@@ -80,14 +80,14 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 1.19.2test640-2 < 1.19.3test649-1 < 1.19.3test651-3 < 1.19.3test658-1
                  < 1.19.4test665-1 < 1.19.4test674-1 < 1.19.4test677-3
                  < 1.19.5test683-1 < 1.19.6test688-1 < 1.19.6test691-1
-                 < 1.19.7test694-1
+                 < 1.19.7test694-1 < 1.19.7test696-1 < 1.19.8test700-1
 ```
 
 需注意一个副作用：因 run 号位于 `pkgver` 中，重跑一个*较旧*的 run 会产生低于当前
 已装版本的版本号。`update-source.sh` 检测到这种情况会告警，而非让 `--apply`
 静默写入一个降级。
 
-另外 `1.19.7test694` 排在纯 `1.19.7` **之下**，故将来出正式版时不会被 pacman
+另外 `1.19.8test700` 排在纯 `1.19.8` **之下**，故将来出正式版时不会被 pacman
 判定为降级。
 
 ## 文件说明
@@ -126,12 +126,17 @@ fine-grained PAT 勾选 *Actions: read* 即可。本机已有的凭据同样可�
 ## 更新
 
 ```bash
-./update-source.sh                     # 按 PKGBUILD 的 pkgver 推导 tag，仅打印结果
-./update-source.sh -t v1.19.7-test     # 指定 tag
-./update-source.sh -t v1.19.7-test -l  # 列出该 tag 下成功的 run
+./update-source.sh                     # 自动选最新的 v<version>-test tag，仅打印结果
+./update-source.sh -t v1.19.8-test     # 指定 tag（例如只想重跑当前版本线）
+./update-source.sh -t v1.19.8-test -l  # 列出该 tag 下成功的 run
 ./update-source.sh --apply             # 将 pkgver/pkgrel/_artifact_id/sha256 写入 PKGBUILD
 makepkg --printsrcinfo > .SRCINFO
 ```
+
+默认动作先列出上游 tags，按**版本号**排序取最新的 `-test` tag，再解析该 tag 下最新的
+成功 run。因此新版本（如 `v1.19.8-test`）无需手动指定即可被发现；只有想停留在某条
+旧版本线或指定某个 run 时才需要 `-t`。排序刻意不依赖 API 返回顺序——上游重推旧滚动
+tag 会让它排到 tag 列表最前。
 
 `--apply` 会取该 tag 下最新的成功 run，定位
 `Bettbox-<ver>-linux-amd64-compatible.deb` artifact，下载后计算摘要，然后改写
@@ -139,21 +144,21 @@ PKGBUILD 中的四个值并逐条校验是否确实命中。`artifact_id` 本身
 `pkgver-pkgrel` 始终指向同一份字节。
 
 ```bash
-$ ./update-source.sh -t v1.19.7-test
-  tag               v1.19.7-test
-  run_number        694 (-> pkgver)
+$ ./update-source.sh
+  tag               v1.19.8-test
+  run_number        700 (-> pkgver)
   run_attempt       1 (-> pkgrel)
-  run_id            38921499528
-  created           2026-10-16T15:08:33Z
-  artifact          Bettbox-1.19.7-linux-amd64-compatible.deb
-  artifact_id       12054768678
-  size              42979348 bytes
+  run_id            41866773888
+  created           2026-11-04T16:23:40Z
+  artifact          Bettbox-1.19.8-linux-amd64-compatible.deb
+  artifact_id       13342618797
+  size              43950898 bytes
   payload           Debian binary package (format 2.0), with control.tar.zst, data compression zst
 
-  pkgver=1.19.7test694
+  pkgver=1.19.8test700
   pkgrel=1
-  _artifact_id=12054768678
-  sha256sums_x86_64=('eb0b996f0db9663d1a39b71eacb85cbe7abe56b5fb98e9a1f9734149ec56895d')
+  _artifact_id=13342618797
+  sha256sums_x86_64=('db86559b27716877793b026655b784dc27e862335564dc6a461e637786e46ec4')
 ```
 
 ## 构建
@@ -200,5 +205,7 @@ GitHub artifact API 会**原样返回**上传的 `.deb`（上游以 `archive: fa
   RUNPATH 指向 CI 工作区（`/home/runner/work/Bettbox/…`）、缺少 `so:` 依赖等。
   这些均来自预编译的 Flutter bundle，与 `bettbox-compatible-pre-bin` 一致，
   不重编上游无法修复。
-- **未提供 `.nvchecker.toml`。** nvchecker 的 GitHub source 只能跟踪 release tag，
-  无法将 tag 映射到 Actions `run_number`，故该职责由 `update-source.sh` 承担。
+- **未提供 `.nvchecker.toml`。** nvchecker 的 GitHub source 用 `use_max_tag` 可以
+  跟踪 `-test` tag，但只能得到 `1.19.8` 这样的版本号，无法映射到 Actions
+  `run_number`（`pkgver` 需要 `test700`），也感知不到同一 tag 的重推。更新检测
+  因此由 `update-source.sh` 承担。

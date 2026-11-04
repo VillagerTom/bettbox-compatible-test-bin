@@ -2,7 +2,7 @@
 # update-source.sh -- resolve a Bettbox CI tag into a pinned Arch source URL
 # and its sha256 digest.
 #
-#   ./update-source.sh                              # tag from PKGBUILD pkgver
+#   ./update-source.sh                              # newest -test tag
 #   ./update-source.sh -t v1.19.5-test              # explicit tag
 #   ./update-source.sh -t v1.19.5-test --run 681    # pin a specific CI run
 #   ./update-source.sh -t v1.19.5-test -l           # list candidate runs
@@ -42,7 +42,7 @@ usage() {
 		usage: ${0##*/} [-t TAG] [-r RUN] [-a NAME] [-l] [--apply] [-h]
 
 		  -t, --tag TAG      upstream CI tag to resolve
-		                     (default: v<pkgver from PKGBUILD>-test)
+		                     (default: newest v<version>-test tag)
 		  -r, --run RUN      specific Actions run_number (default: newest success)
 		  -a, --artifact NAME  artifact to pin; '{ver}' expands to the version
 		                     (default: $_artifact_tpl)
@@ -132,11 +132,17 @@ token=$("$_dl" token)
 # --- tag and artifact name ----------------------------------------------
 
 if [[ -z $tag ]]; then
-	pkgver=$(sed -nE 's/^pkgver=([^#[:space:]]+).*/\1/p' "$_pkgbuild" | head -n1)
-	[[ -n $pkgver ]] || die "cannot read pkgver from PKGBUILD; pass -t <tag>"
-	base=${pkgver%%-*}
-	base=${base%%test*}
-	tag="v${base}-test"
+	# Tag names are the only place a new upstream version shows up: the
+	# "-test" tags publish no release, and deriving the tag from the current
+	# pkgver would keep us on the old version line forever.  Version-sort the
+	# names instead of trusting API order, because re-pushing an older rolling
+	# tag moves it to the top of the tag list.
+	tags_json=$(api "$_api/repos/$_gh_owner/$_gh_repo/tags?per_page=100") \
+		|| die "cannot list tags of $_gh_owner/$_gh_repo"
+	tag=$(jq -r '.[].name
+		| select(test("^v[0-9]+(\\.[0-9]+)+-test$"))' <<<"$tags_json" \
+		| sort -V | tail -n1)
+	[[ -n $tag ]] || die "no v<version>-test tag found; pass -t <tag>"
 fi
 tag=${tag#v}
 tag="v$tag"
