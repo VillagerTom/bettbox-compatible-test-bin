@@ -37,6 +37,22 @@ Bettbox **滚动 `-test` 渠道**的 Arch 软件包，以 `bettbox-compatible-pr
 这也是本包不能停留在 1.19.4 的原因：那次构建在 `69d86271` 之前，载荷里既没有 polkit 规则，
 `.desktop` 也没有 `StartupWMClass`——只能自带规则再手补一行，那属于旧结构。
 
+## 上游 variant 命名互换（自 v1.19.9-pre1 起）
+
+上游 v1.19.8 新增了精简内核的 `lite` variant（`-lite` 后缀，如 `…-compatible-lite.deb`）；
+自 `v1.19.9-pre1` 起两个 variant **交换了位置**：无后缀名变成 lite 构建，完整内核构建
+改挂 `-standard` 后缀（Android 侧同理，`-standard-*` 取代了 `-lite-*`）。
+
+本包钉住的 artifact 相应从 `Bettbox-<ver>-linux-amd64-compatible.deb`
+（v1.19.9 之前 = 完整内核）换为 `Bettbox-<ver>-linux-amd64-compatible-standard.deb`。
+`update-source.sh` 按 tag 版本自动选择模板（≥ 1.19.9 用 `-standard` 名，旧版本线仍用
+旧名，需要时可用 `-a` 覆盖）。**不可**继续钉无后缀的 `compatible.deb`：从 1.19.9 起
+那会装到精简内核的 lite 构建。体积可作核对——1.20.0 实测 compatible 38.3 MB vs
+compatible-standard 44.8 MB（1.19.8 的 compatible 为 43.9 MB，与后者相当）。
+
+这一互换同样影响按 release 资产寻址的同族包（`bettbox(-compatible)(-pre)(-bin)`）：
+自 1.19.9-pre1 起其 source URL 需相应插入 `-standard`。
+
 ## 版本方案：`pkgver` 承载 run，`pkgrel` 承载 attempt
 
 上游有两个行为决定了这一拆分方式。
@@ -58,7 +74,7 @@ run_number=677 attempt=3 run_id=36995001070 tag=v1.19.4-test
 
 | | 取值 | 含义 |
 |---|---|---|
-| `pkgver` | `1.19.8test700` | 上游版本 + Actions `run_number` |
+| `pkgver` | `1.20.0test713` | 上游版本 + Actions `run_number` |
 | `pkgrel` | `1` | Actions `run_attempt` |
 
 这也契合 Arch 惯例：不同 run 产出的确实是不同的上游字节，属于 `pkgver` 变更；
@@ -87,7 +103,7 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 已装版本的版本号。`update-source.sh` 检测到这种情况会告警，而非让 `--apply`
 静默写入一个降级。
 
-另外 `1.19.8test700` 排在纯 `1.19.8` **之下**，故将来出正式版时不会被 pacman
+另外 `1.20.0test713` 排在纯 `1.20.0` **之下**，故将来出正式版时不会被 pacman
 判定为降级。
 
 ## 文件说明
@@ -139,26 +155,27 @@ makepkg --printsrcinfo > .SRCINFO
 tag 会让它排到 tag 列表最前。
 
 `--apply` 会取该 tag 下最新的成功 run，定位
-`Bettbox-<ver>-linux-amd64-compatible.deb` artifact，下载后计算摘要，然后改写
-PKGBUILD 中的四个值并逐条校验是否确实命中。`artifact_id` 本身不可变，故同一
-`pkgver-pkgrel` 始终指向同一份字节。
+`Bettbox-<ver>-linux-amd64-compatible-standard.deb` artifact（1.19.9 之前为无后缀的
+`…-compatible.deb`，脚本按 tag 版本自动选择，见上文「上游 variant 命名互换」），下载后
+计算摘要，然后改写 PKGBUILD 中的四个值并逐条校验是否确实命中。`artifact_id` 本身不可变，
+故同一 `pkgver-pkgrel` 始终指向同一份字节。
 
 ```bash
 $ ./update-source.sh
-  tag               v1.19.8-test
-  run_number        700 (-> pkgver)
+  tag               v1.20.0-test
+  run_number        713 (-> pkgver)
   run_attempt       1 (-> pkgrel)
-  run_id            41866773888
-  created           2026-11-04T16:23:40Z
-  artifact          Bettbox-1.19.8-linux-amd64-compatible.deb
-  artifact_id       13342618797
-  size              43950898 bytes
+  run_id            45140754373
+  created           2026-11-23T08:42:08Z
+  artifact          Bettbox-1.20.0-linux-amd64-compatible-standard.deb
+  artifact_id       14802736401
+  size              44779684 bytes
   payload           Debian binary package (format 2.0), with control.tar.zst, data compression zst
 
-  pkgver=1.19.8test700
+  pkgver=1.20.0test713
   pkgrel=1
-  _artifact_id=13342618797
-  sha256sums_x86_64=('db86559b27716877793b026655b784dc27e862335564dc6a461e637786e46ec4')
+  _artifact_id=14802736401
+  sha256sums_x86_64=('6a7358444254969536e9f952f906d194267f0625109a8ccc89e0460152aa4c63')
 ```
 
 ## 构建

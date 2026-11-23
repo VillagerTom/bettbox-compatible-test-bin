@@ -45,7 +45,8 @@ usage() {
 		                     (default: newest v<version>-test tag)
 		  -r, --run RUN      specific Actions run_number (default: newest success)
 		  -a, --artifact NAME  artifact to pin; '{ver}' expands to the version
-		                     (default: $_artifact_tpl)
+		                     (default: Bettbox-{ver}-linux-amd64-compatible-standard.deb
+		                     since v1.19.9, ...-compatible.deb on older version lines)
 		  -l, --list         list the successful runs for TAG and exit
 		      --apply        update pkgver/pkgrel/_artifact_id/sha256sums_x86_64
 		                     in ./PKGBUILD in place
@@ -77,7 +78,14 @@ _api='https://api.github.com'
 _api_version='2022-11-28'
 
 # Artifact to track; {ver} expands to the upstream version with "-test" stripped.
-_artifact_tpl='Bettbox-{ver}-linux-amd64-compatible.deb'
+#
+# Upstream's variant naming flipped with v1.19.9-pre1: the unsuffixed build
+# became the reduced-kernel "lite" build (introduced in v1.19.8 as "-lite") and
+# the full build moved to a "-standard" suffix.  This package follows the full
+# build, so the template is picked from the version below; pass -a explicitly
+# when pinning a version line older than the flip.
+_artifact_tpl_standard='Bettbox-{ver}-linux-amd64-compatible-standard.deb'
+_artifact_tpl_lite='Bettbox-{ver}-linux-amd64-compatible.deb'
 
 _self_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 _pkgbuild="${_self_dir}/PKGBUILD"
@@ -152,6 +160,16 @@ ver=${ver%-test}
 [[ $ver =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "cannot derive a version from tag '$tag'"
 if [[ $tag != *-test* ]]; then
 	printf 'update-source: warning: %s is not a *-test* tag\n' "$tag" >&2
+fi
+
+# v1.19.9-pre1 swapped the two variants: from there on the unsuffixed
+# compatible .deb is the "lite" build and the full one is "-standard" (see
+# README.md).  Version-sort against the flip point; 1.19.9 itself already
+# carries the new name, hence the non-strict comparison.
+if [[ $(printf '%s\n%s\n' "$ver" 1.19.9 | sort -V | head -n1) == 1.19.9 ]]; then
+	_artifact_tpl=$_artifact_tpl_standard
+else
+	_artifact_tpl=$_artifact_tpl_lite
 fi
 
 name=${artifact:-$_artifact_tpl}
