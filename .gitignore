@@ -3,7 +3,7 @@
 # classic PAT, or "Actions: read" for a fine-grained one).
 .github-token
 
-# Generated files: PKGBUILD by `generate-pkgbuild.sh --apply` (from PKGBUILD.in),
+# Generated files: PKGBUILD by `generate-pkgbuild.sh` (from PKGBUILD.in),
 # .SRCINFO by `makepkg --printsrcinfo`.
 /PKGBUILD
 /.SRCINFO

@@ -99,9 +99,8 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
                  < 1.19.7test694-1 < 1.19.7test696-1 < 1.19.8test700-1
 ```
 
-需注意一个副作用：因 run 号位于 `pkgver` 中，重跑一个*较旧*的 run 会产生低于当前
-已装版本的版本号。`generate-pkgbuild.sh` 检测到这种情况会告警，而非让 `--apply`
-静默写入一个降级。
+需注意一个副作用：run 号位于 `pkgver` 中，重跑一个*较旧*的 run 会得到低于当前已装
+版本的版本号。`generate-pkgbuild.sh` 检测到这种情况会告警，而不是静默写入降级。
 
 另外 `1.20.0test713` 排在纯 `1.20.0` **之下**，故将来出正式版时不会被 pacman
 判定为降级。
@@ -117,9 +116,9 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 | `restart-bettbox.hook` | libalpm hook，升级后重启应用 |
 | `bettbox.install` | 本包的 `.INSTALL`，与 `bettbox-compatible-pre-bin` 逐字相同：安装/升级时以 root 应用 capabilities |
 
-`PKGBUILD` 与 `.SRCINFO` 是生成文件，不纳入版本控制：前者由
-`./generate-pkgbuild.sh --apply` 从 `PKGBUILD.in` 渲染，后者由 `makepkg --printsrcinfo`
-生成。两者都已加入 `.gitignore`；改打包逻辑请改 `PKGBUILD.in`。
+`PKGBUILD` 与 `.SRCINFO` 是生成文件，已加入 `.gitignore`，不纳入版本控制：前者由
+`./generate-pkgbuild.sh` 从 `PKGBUILD.in` 渲染而来，后者用 `makepkg --printsrcinfo`
+生成。改打包逻辑请改模板 `PKGBUILD.in`，改完重跑一遍脚本即可。
 
 ### 关于 `bettbox.install`
 
@@ -146,31 +145,32 @@ fine-grained PAT 勾选 *Actions: read* 即可。本机已有的凭据同样可�
 ## 更新
 
 ```bash
-./generate-pkgbuild.sh                     # 自动选最新的 v<version>-test tag，仅打印结果
+./generate-pkgbuild.sh                     # 解析最新 tag 并渲染 PKGBUILD
+./generate-pkgbuild.sh --dry-run           # 只打印解析结果，不写 PKGBUILD
 ./generate-pkgbuild.sh -t v1.19.8-test     # 指定 tag（例如只想重跑当前版本线）
 ./generate-pkgbuild.sh -t v1.19.8-test -l  # 列出该 tag 下成功的 run
-./generate-pkgbuild.sh --apply             # 从 PKGBUILD.in 渲染 PKGBUILD，填入四个值
 makepkg --printsrcinfo > .SRCINFO          # .SRCINFO 同样是生成文件，不入库
 ```
 
-新克隆的仓库里没有 `PKGBUILD`，需要先跑一次 `--apply` 生成它（会下载 artifact
-计算 sha256，因此需要 token 和网络）。
+默认渲染 `PKGBUILD`；加 `--dry-run` 则只打印解析结果。渲染要下载 artifact 计算摘要，
+所以 token 和网络缺一不可。新克隆的仓库里没有 `PKGBUILD`，首次生成同样靠这一步。
 
-默认动作先列出上游 tags，按**版本号**排序取最新的 `-test` tag，再解析该 tag 下最新的
-成功 run。因此新版本（如 `v1.19.8-test`）无需手动指定即可被发现；只有想停留在某条
-旧版本线或指定某个 run 时才需要 `-t`。排序刻意不依赖 API 返回顺序——上游重推旧滚动
-tag 会让它排到 tag 列表最前。
+解析分两步：先列出上游 tags，按**版本号**排序取最新的 `-test` tag——新版本（如
+`v1.19.8-test`）因此无需手动指定即可被发现，只有想停留在旧版本线时才需要 `-t`；再取
+该 tag 下最新的成功 run，想指定某个 run 用 `-r`。排序刻意不依赖 API 返回顺序，因为
+上游重推旧滚动 tag 会把它顶到 tag 列表最前。
 
-`--apply` 会取该 tag 下最新的成功 run，定位
-`Bettbox-<ver>-linux-amd64-compatible-standard.deb` artifact（1.19.9 之前为无后缀的
-`…-compatible.deb`，脚本按 tag 版本自动选择，见上文「上游 variant 命名互换」），下载后
-计算摘要，然后用这四个值替换 `PKGBUILD.in` 里的 `@PKGVER@` / `@PKGREL@` /
-`@ARTIFACT_ID@` / `@SHA256_X86_64@` 占位符，渲染出 `PKGBUILD`，并逐条校验填入值是否
-确实命中。渲染先写入临时文件再原子替换，中途失败不会留下半成品。`artifact_id` 本身
-不可变，故同一 `pkgver-pkgrel` 始终指向同一份字节。
+随后定位 `Bettbox-<ver>-linux-amd64-compatible-standard.deb` artifact（1.19.9 之前为
+无后缀的 `…-compatible.deb`，脚本按 tag 版本自动选择，见上文「上游 variant 命名互换」），
+下载、计算摘要，再把得到的四个值填进 `PKGBUILD.in` 的 `@PKGVER@` / `@PKGREL@` /
+`@ARTIFACT_ID@` / `@SHA256_X86_64@` 占位符渲染出 `PKGBUILD`，并逐条校验填入值确实
+命中。渲染先写临时文件再原子替换，中途失败不会留下半成品。`artifact_id` 本身不可变，
+故同一 `pkgver-pkgrel` 始终指向同一份字节。
+
+`--dry-run` 的输出：
 
 ```bash
-$ ./generate-pkgbuild.sh
+$ ./generate-pkgbuild.sh --dry-run
   tag               v1.20.0-test
   run_number        713 (-> pkgver)
   run_attempt       1 (-> pkgrel)
@@ -185,6 +185,8 @@ $ ./generate-pkgbuild.sh
   pkgrel=1
   _artifact_id=14802736401
   sha256sums_x86_64=('6a7358444254969536e9f952f906d194267f0625109a8ccc89e0460152aa4c63')
+
+Dry run: not writing PKGBUILD; rerun without --dry-run to render it from PKGBUILD.in
 ```
 
 ## 构建
@@ -224,8 +226,8 @@ GitHub artifact API 会**原样返回**上传的 `.deb`（上游以 `archive: fa
   `pkgver-pkgrel` 无法再重建。实际上只有较近的 run 还能重建——若需长期留存，
   请自行镜像该 `.deb`。
 - **钉住的 `_artifact_id` 可能失效。** 由于重跑会以新的 artifact id 重新上传，
-  重跑之前钉下的 id 将不再对应当前构建。上游每次重跑后需重新执行
-  `generate-pkgbuild.sh --apply`；新的 attempt 会抬高 `pkgrel`，pacman 会将其识别为
+  重跑之前钉下的 id 将不再对应当前构建。上游每次重跑后重新运行
+  `./generate-pkgbuild.sh` 即可；新的 attempt 会抬高 `pkgrel`，pacman 会将其识别为
   一次正常升级。
 - **上游二进制固有告警。** 对构建产物跑 `namcap` 会报缺少 FULL RELRO / PIE、
   RUNPATH 指向 CI 工作区（`/home/runner/work/Bettbox/…`）、缺少 `so:` 依赖等。

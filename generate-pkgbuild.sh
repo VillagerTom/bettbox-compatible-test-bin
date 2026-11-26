@@ -2,11 +2,11 @@
 # generate-pkgbuild.sh -- resolve a Bettbox CI tag into a pinned Arch source URL
 # and render PKGBUILD from PKGBUILD.in.
 #
-#   ./generate-pkgbuild.sh                            # newest -test tag
+#   ./generate-pkgbuild.sh                            # newest -test tag, render PKGBUILD
+#   ./generate-pkgbuild.sh --dry-run                  # report only, do not write PKGBUILD
 #   ./generate-pkgbuild.sh -t v1.19.5-test            # explicit tag
 #   ./generate-pkgbuild.sh -t v1.19.5-test --run 681  # pin a specific CI run
 #   ./generate-pkgbuild.sh -t v1.19.5-test -l         # list candidate runs
-#   ./generate-pkgbuild.sh -t v1.19.5-test --apply    # render PKGBUILD from PKGBUILD.in
 #
 # Why this exists: upstream pushes *rolling* "-test" tags (the same
 # "v1.19.4-test" tag has been pushed many times) and those builds deliberately
@@ -25,8 +25,9 @@
 #   artifact id   -> _artifact_id, which builds the source URL
 #   sha256        -> sha256sums_x86_64
 #
-# PKGBUILD is generated, not edited: --apply renders PKGBUILD.in into it.  Both
-# PKGBUILD and .SRCINFO are untracked (see .gitignore).
+# PKGBUILD is generated, not edited: the script renders PKGBUILD.in into it by
+# default; --dry-run only reports.  Both PKGBUILD and .SRCINFO are untracked
+# (see .gitignore).
 
 set -euo pipefail
 
@@ -42,7 +43,7 @@ die() {
 
 usage() {
 	cat <<-EOF
-		usage: ${0##*/} [-t TAG] [-r RUN] [-a NAME] [-l] [--apply] [-h]
+		usage: ${0##*/} [-t TAG] [-r RUN] [-a NAME] [-l] [--dry-run] [-h]
 
 		  -t, --tag TAG      upstream CI tag to resolve
 		                     (default: newest v<version>-test tag)
@@ -51,8 +52,9 @@ usage() {
 		                     (default: Bettbox-{ver}-linux-amd64-compatible-standard.deb
 		                     since v1.19.9, ...-compatible.deb on older version lines)
 		  -l, --list         list the successful runs for TAG and exit
-		      --apply        render ./PKGBUILD from ./PKGBUILD.in, filling in
-		                     pkgver/pkgrel/_artifact_id/sha256sums_x86_64
+		      --dry-run      report the resolved values without writing
+		                     ./PKGBUILD (default: render it from ./PKGBUILD.in,
+		                     filling in pkgver/pkgrel/_artifact_id/sha256sums_x86_64)
 		  -h, --help         show this help
 	EOF
 }
@@ -100,7 +102,7 @@ _dl="$_self_dir/gh-artifact-dl.sh"
 tag=''
 run_number=''
 artifact=''
-apply=0
+dry_run=0
 list=0
 
 while (( $# )); do
@@ -117,8 +119,8 @@ while (( $# )); do
 			artifact=${2:?missing value for $1}
 			shift 2
 			;;
-		--apply)
-			apply=1
+		--dry-run)
+			dry_run=1
 			shift
 			;;
 		-l | --list)
@@ -219,9 +221,9 @@ run_attempt=$(awk -F'\t' -v n="$run_number" '$1 == n { print $2; exit }' <<<"$su
 created=$(awk -F'\t' -v n="$run_number" '$1 == n { print $4; exit }' <<<"$successful")
 
 # The run number lives in pkgver, so a re-run of an *older* run would produce a
-# version that sorts below what is already pinned.  Say so rather than let
-# --apply quietly downgrade the package.  PKGBUILD may not exist yet (it is
-# generated), in which case there is nothing pinned to compare against.
+# version that sorts below what is already pinned.  Say so rather than silently
+# downgrade the package.  PKGBUILD may not exist yet (it is generated), in
+# which case there is nothing pinned to compare against.
 pinned_run=''
 if [[ -f $_pkgbuild ]]; then
 	pinned_run=$(sed -nE 's/^pkgver=.*test([0-9]+)$/\1/p' "$_pkgbuild" | head -n1)
@@ -297,13 +299,13 @@ printf '  source_x86_64=(\n'
 printf '      "bettbox-compatible-test-%s-x86_64.deb::%s"\n' "$pkgver" "$url"
 printf '  )\n\n'
 
-if (( ! apply )); then
-	printf 'Re-run with --apply to render these into %s from %s\n' \
+if (( dry_run )); then
+	printf 'Dry run: not writing %s; rerun without --dry-run to render it from %s\n' \
 		"${_pkgbuild##*/}" "${_template##*/}"
 	exit 0
 fi
 
-# --- apply ---------------------------------------------------------------
+# --- render --------------------------------------------------------------
 
 # Render into a temp file next to the target, so an interrupted run never
 # leaves a half-written PKGBUILD behind.

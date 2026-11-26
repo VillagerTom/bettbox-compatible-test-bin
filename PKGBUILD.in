@@ -1,8 +1,9 @@
 # Maintainer: VillagerTom <villager-tom at proton dot me>
 #
-# Template, not a buildable PKGBUILD: ./generate-pkgbuild.sh --apply renders it into
-# ./PKGBUILD, filling in the four @...@ placeholders below.  PKGBUILD and
-# .SRCINFO are generated files and are not tracked; edit this template instead.
+# Template, not a buildable PKGBUILD: ./generate-pkgbuild.sh renders it into
+# ./PKGBUILD, filling in the four @...@ placeholders below (--dry-run only
+# reports).  PKGBUILD and .SRCINFO are generated files and are not tracked;
+# edit this template instead.
 
 pkgname=bettbox-compatible-test-bin
 _pkgname=Bettbox
@@ -16,7 +17,7 @@ _pkgname=Bettbox
 # re-run of the same run keeps run_number but re-uploads the artifacts under new
 # ids, which is what pkgrel tracks. vercmp orders both numerically, so 1.19.4
 # < 1.19.5 and test99 < test100. Bump pkgrel further for packaging-only changes.
-# The @...@ placeholders are filled in by generate-pkgbuild.sh --apply.
+# The @...@ placeholders are filled in by generate-pkgbuild.sh.
 pkgver=@PKGVER@
 pkgrel=@PKGREL@
 pkgdesc="Multi-platform Mihomo (Clash Meta) proxy client, rolling test channel from"
@@ -65,7 +66,7 @@ source=("restart-bettbox.hook" "gh-artifact-dl.sh" "bettbox.install")
 # i.e. the full-kernel build: since upstream v1.19.9-pre1 the unsuffixed
 # "compatible" .deb is the reduced-kernel "lite" build (see README.md). The id
 # is immutable, so a given pkgver-pkgrel always resolves to the same bytes;
-# generate-pkgbuild.sh --apply refreshes it together with the digest.
+# generate-pkgbuild.sh refreshes it together with the digest.
 _artifact_id=@ARTIFACT_ID@
 source_x86_64=(
     "${pkgname%-bin}-${pkgver}-${arch}.deb::https://api.github.com/repos/appshubcc/Bettbox/actions/artifacts/${_artifact_id}/zip"
