@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# update-source.sh -- resolve a Bettbox CI tag into a pinned Arch source URL
-# and its sha256 digest.
+# generate-pkgbuild.sh -- resolve a Bettbox CI tag into a pinned Arch source URL
+# and render PKGBUILD from PKGBUILD.in.
 #
-#   ./update-source.sh                              # newest -test tag
-#   ./update-source.sh -t v1.19.5-test              # explicit tag
-#   ./update-source.sh -t v1.19.5-test --run 681    # pin a specific CI run
-#   ./update-source.sh -t v1.19.5-test -l           # list candidate runs
-#   ./update-source.sh -t v1.19.5-test --apply      # rewrite PKGBUILD in place
+#   ./generate-pkgbuild.sh                            # newest -test tag
+#   ./generate-pkgbuild.sh -t v1.19.5-test            # explicit tag
+#   ./generate-pkgbuild.sh -t v1.19.5-test --run 681  # pin a specific CI run
+#   ./generate-pkgbuild.sh -t v1.19.5-test -l         # list candidate runs
+#   ./generate-pkgbuild.sh -t v1.19.5-test --apply    # render PKGBUILD from PKGBUILD.in
 #
 # Why this exists: upstream pushes *rolling* "-test" tags (the same
 # "v1.19.4-test" tag has been pushed many times) and those builds deliberately
@@ -18,12 +18,15 @@
 # artifacts under fresh ids, so the bytes can differ even though the run number
 # did not -- hence run_attempt also has to be tracked.
 #
-# The resolved values map onto the PKGBUILD as:
+# The resolved values map onto PKGBUILD.in as:
 #   tag           -> v<version>-test
 #   run_number    -> part of pkgver, as "<version>test<run_number>"
 #   run_attempt   -> pkgrel
 #   artifact id   -> _artifact_id, which builds the source URL
 #   sha256        -> sha256sums_x86_64
+#
+# PKGBUILD is generated, not edited: --apply renders PKGBUILD.in into it.  Both
+# PKGBUILD and .SRCINFO are untracked (see .gitignore).
 
 set -euo pipefail
 
@@ -33,7 +36,7 @@ set -euo pipefail
 # later use.
 
 die() {
-	printf 'update-source: %s\n' "$*" >&2
+	printf 'generate-pkgbuild: %s\n' "$*" >&2
 	exit 1
 }
 
@@ -48,8 +51,8 @@ usage() {
 		                     (default: Bettbox-{ver}-linux-amd64-compatible-standard.deb
 		                     since v1.19.9, ...-compatible.deb on older version lines)
 		  -l, --list         list the successful runs for TAG and exit
-		      --apply        update pkgver/pkgrel/_artifact_id/sha256sums_x86_64
-		                     in ./PKGBUILD in place
+		      --apply        render ./PKGBUILD from ./PKGBUILD.in, filling in
+		                     pkgver/pkgrel/_artifact_id/sha256sums_x86_64
 		  -h, --help         show this help
 	EOF
 }
@@ -88,6 +91,7 @@ _artifact_tpl_standard='Bettbox-{ver}-linux-amd64-compatible-standard.deb'
 _artifact_tpl_lite='Bettbox-{ver}-linux-amd64-compatible.deb'
 
 _self_dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+_template="${_self_dir}/PKGBUILD.in"
 _pkgbuild="${_self_dir}/PKGBUILD"
 _dl="$_self_dir/gh-artifact-dl.sh"
 
@@ -132,7 +136,7 @@ done
 # --- preconditions -------------------------------------------------------
 
 [[ -x $_dl ]] || die "$_dl not found or not executable"
-[[ -f $_pkgbuild ]] || die "$_pkgbuild not found"
+[[ -f $_template ]] || die "$_template not found"
 
 token=$("$_dl" token)
 [[ -n $token ]] || die "no GitHub token; create ./.github-token or set \$BETTBOX_GH_TOKEN"
@@ -159,7 +163,7 @@ ver=${tag#v}
 ver=${ver%-test}
 [[ $ver =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "cannot derive a version from tag '$tag'"
 if [[ $tag != *-test* ]]; then
-	printf 'update-source: warning: %s is not a *-test* tag\n' "$tag" >&2
+	printf 'generate-pkgbuild: warning: %s is not a *-test* tag\n' "$tag" >&2
 fi
 
 # v1.19.9-pre1 swapped the two variants: from there on the unsuffixed
@@ -216,12 +220,16 @@ created=$(awk -F'\t' -v n="$run_number" '$1 == n { print $4; exit }' <<<"$succes
 
 # The run number lives in pkgver, so a re-run of an *older* run would produce a
 # version that sorts below what is already pinned.  Say so rather than let
-# --apply quietly downgrade the package.
-pinned_run=$(sed -nE 's/^pkgver=.*test([0-9]+)$/\1/p' "$_pkgbuild" | head -n1)
+# --apply quietly downgrade the package.  PKGBUILD may not exist yet (it is
+# generated), in which case there is nothing pinned to compare against.
+pinned_run=''
+if [[ -f $_pkgbuild ]]; then
+	pinned_run=$(sed -nE 's/^pkgver=.*test([0-9]+)$/\1/p' "$_pkgbuild" | head -n1)
+fi
 if [[ -n $pinned_run && $run_number -lt $pinned_run ]]; then
-	printf 'update-source: warning: resolved run %s is older than the pinned run %s;\n' \
+	printf 'generate-pkgbuild: warning: resolved run %s is older than the pinned run %s;\n' \
 		"$run_number" "$pinned_run" >&2
-	printf 'update-source: warning: pkgver would go backwards, so pacman will not upgrade.\n' >&2
+	printf 'generate-pkgbuild: warning: pkgver would go backwards, so pacman will not upgrade.\n' >&2
 fi
 
 # --- locate the artifact -------------------------------------------------
@@ -249,7 +257,8 @@ url="$_api/repos/$_gh_owner/$_gh_repo/actions/artifacts/$artifact_id/zip"
 # --- digest --------------------------------------------------------------
 
 tmpdir=$(mktemp -d)
-trap 'rm -rf -- "$tmpdir"' EXIT
+rendered=''
+trap 'rm -rf -- "$tmpdir"; [[ -z $rendered ]] || rm -f -- "$rendered"' EXIT
 api -o "$tmpdir/payload" "$url" || die "download failed: $url"
 
 kind=$(file -b --mime-type -- "$tmpdir/payload")
@@ -289,27 +298,43 @@ printf '      "bettbox-compatible-test-%s-x86_64.deb::%s"\n' "$pkgver" "$url"
 printf '  )\n\n'
 
 if (( ! apply )); then
-	printf 'Re-run with --apply to write these into %s\n' "${_pkgbuild##*/}"
+	printf 'Re-run with --apply to render these into %s from %s\n' \
+		"${_pkgbuild##*/}" "${_template##*/}"
 	exit 0
 fi
 
 # --- apply ---------------------------------------------------------------
 
-cp -- "$_pkgbuild" "$_pkgbuild.bak"
+# Render into a temp file next to the target, so an interrupted run never
+# leaves a half-written PKGBUILD behind.
+rendered=$(mktemp -- "$_self_dir/.PKGBUILD.XXXXXX")
+sed \
+	-e "s|@PKGVER@|$pkgver|g" \
+	-e "s|@PKGREL@|$pkgrel|g" \
+	-e "s|@ARTIFACT_ID@|$artifact_id|g" \
+	-e "s|@SHA256_X86_64@|$sha256|g" \
+	-- "$_template" >"$rendered"
 
-sed -i -E \
-	-e "s|^(pkgver=).*|\\1$pkgver|" \
-	-e "s|^(pkgrel=).*|\\1$pkgrel|" \
-	-e "s|^(_artifact_id=).*|\\1$artifact_id|" \
-	-e "s|^(sha256sums_x86_64=\\()'?[^']*'?(\\))|\\1'$sha256'\\2|" \
-	-- "$_pkgbuild"
+# A typo in a placeholder name would otherwise survive into the build, so fail
+# on anything still shaped like one.
+if leftover=$(grep -oE '@[A-Z0-9_]+@' -- "$rendered" | sort -u) && [[ -n $leftover ]]; then
+	printf 'generate-pkgbuild: unrendered placeholder(s) in %s: %s\n' \
+		"${_template##*/}" "${leftover//$'\n'/ }" >&2
+	exit 1
+fi
+
+bash -n -- "$rendered" || die "rendered ${_pkgbuild##*/} is not valid shell"
+
+chmod 644 -- "$rendered"
+mv -- "$rendered" "$_pkgbuild"
+rendered=''
 
 # A silently missed pattern would leave the PKGBUILD pointing at a stale
 # build, so confirm every substitution landed before reporting success.
 rc=0
 verify() {
 	grep -qE "^$1" -- "$_pkgbuild" || {
-		printf 'update-source: pattern did not match, keeping %s.bak\n' "${_pkgbuild##*/}" >&2
+		printf 'generate-pkgbuild: rendered value missing: %s\n' "$1" >&2
 		rc=1
 	}
 }
@@ -319,5 +344,5 @@ verify "_artifact_id=$artifact_id\$"
 verify "sha256sums_x86_64=\\('$sha256'\\)"
 (( rc == 0 )) || exit 1
 
-printf 'updated %s (backup: %s.bak)\n' "${_pkgbuild##*/}" "${_pkgbuild##*/}"
+printf 'rendered %s from %s\n' "${_pkgbuild##*/}" "${_template##*/}"
 printf 'regenerate metadata with:  makepkg --printsrcinfo > .SRCINFO\n'

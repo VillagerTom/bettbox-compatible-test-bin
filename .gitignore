@@ -1,11 +1,15 @@
-# GitHub token used by gh-artifact-dl.sh / update-source.sh.
+# GitHub token used by gh-artifact-dl.sh / generate-pkgbuild.sh.
 # Needs read access to this repository's Actions artifacts (repo scope for a
 # classic PAT, or "Actions: read" for a fine-grained one).
 .github-token
+
+# Generated files: PKGBUILD by `generate-pkgbuild.sh --apply` (from PKGBUILD.in),
+# .SRCINFO by `makepkg --printsrcinfo`.
+/PKGBUILD
+/.SRCINFO
 
 # Build artifacts
 *.deb
 *.pkg.tar.*
 pkg/
 src/
-PKGBUILD.bak

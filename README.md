@@ -45,7 +45,7 @@ Bettbox **滚动 `-test` 渠道**的 Arch 软件包，以 `bettbox-compatible-pr
 
 本包钉住的 artifact 相应从 `Bettbox-<ver>-linux-amd64-compatible.deb`
 （v1.19.9 之前 = 完整内核）换为 `Bettbox-<ver>-linux-amd64-compatible-standard.deb`。
-`update-source.sh` 按 tag 版本自动选择模板（≥ 1.19.9 用 `-standard` 名，旧版本线仍用
+`generate-pkgbuild.sh` 按 tag 版本自动选择模板（≥ 1.19.9 用 `-standard` 名，旧版本线仍用
 旧名，需要时可用 `-a` 覆盖）。**不可**继续钉无后缀的 `compatible.deb`：从 1.19.9 起
 那会装到精简内核的 lite 构建。体积可作核对——1.20.0 实测 compatible 38.3 MB vs
 compatible-standard 44.8 MB（1.19.8 的 compatible 为 43.9 MB，与后者相当）。
@@ -100,7 +100,7 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 ```
 
 需注意一个副作用：因 run 号位于 `pkgver` 中，重跑一个*较旧*的 run 会产生低于当前
-已装版本的版本号。`update-source.sh` 检测到这种情况会告警，而非让 `--apply`
+已装版本的版本号。`generate-pkgbuild.sh` 检测到这种情况会告警，而非让 `--apply`
 静默写入一个降级。
 
 另外 `1.20.0test713` 排在纯 `1.20.0` **之下**，故将来出正式版时不会被 pacman
@@ -110,12 +110,16 @@ vercmp 1.19.4test677-9 1.19.4test677-10 # -1
 
 | 文件 | 用途 |
 |---|---|
-| `PKGBUILD` | 软件包本体 |
+| `PKGBUILD.in` | 软件包模板，是唯一纳入版本控制的 PKGBUILD 来源 |
 | `gh-artifact-dl.sh` | 自定义 `DLAGENT`；仅对 `api.github.com` 注入 GitHub token |
-| `update-source.sh` | 由 tag 解析出 source URL 与 sha256，并回写 PKGBUILD |
+| `generate-pkgbuild.sh` | 由 tag 解析出 source URL 与 sha256，并从 `PKGBUILD.in` 渲染 `PKGBUILD` |
 | `.github-token` | token 文件（已 gitignore，权限 600，**切勿提交**） |
 | `restart-bettbox.hook` | libalpm hook，升级后重启应用 |
 | `bettbox.install` | 本包的 `.INSTALL`，与 `bettbox-compatible-pre-bin` 逐字相同：安装/升级时以 root 应用 capabilities |
+
+`PKGBUILD` 与 `.SRCINFO` 是生成文件，不纳入版本控制：前者由
+`./generate-pkgbuild.sh --apply` 从 `PKGBUILD.in` 渲染，后者由 `makepkg --printsrcinfo`
+生成。两者都已加入 `.gitignore`；改打包逻辑请改 `PKGBUILD.in`。
 
 ### 关于 `bettbox.install`
 
@@ -142,12 +146,15 @@ fine-grained PAT 勾选 *Actions: read* 即可。本机已有的凭据同样可�
 ## 更新
 
 ```bash
-./update-source.sh                     # 自动选最新的 v<version>-test tag，仅打印结果
-./update-source.sh -t v1.19.8-test     # 指定 tag（例如只想重跑当前版本线）
-./update-source.sh -t v1.19.8-test -l  # 列出该 tag 下成功的 run
-./update-source.sh --apply             # 将 pkgver/pkgrel/_artifact_id/sha256 写入 PKGBUILD
-makepkg --printsrcinfo > .SRCINFO
+./generate-pkgbuild.sh                     # 自动选最新的 v<version>-test tag，仅打印结果
+./generate-pkgbuild.sh -t v1.19.8-test     # 指定 tag（例如只想重跑当前版本线）
+./generate-pkgbuild.sh -t v1.19.8-test -l  # 列出该 tag 下成功的 run
+./generate-pkgbuild.sh --apply             # 从 PKGBUILD.in 渲染 PKGBUILD，填入四个值
+makepkg --printsrcinfo > .SRCINFO          # .SRCINFO 同样是生成文件，不入库
 ```
+
+新克隆的仓库里没有 `PKGBUILD`，需要先跑一次 `--apply` 生成它（会下载 artifact
+计算 sha256，因此需要 token 和网络）。
 
 默认动作先列出上游 tags，按**版本号**排序取最新的 `-test` tag，再解析该 tag 下最新的
 成功 run。因此新版本（如 `v1.19.8-test`）无需手动指定即可被发现；只有想停留在某条
@@ -157,11 +164,13 @@ tag 会让它排到 tag 列表最前。
 `--apply` 会取该 tag 下最新的成功 run，定位
 `Bettbox-<ver>-linux-amd64-compatible-standard.deb` artifact（1.19.9 之前为无后缀的
 `…-compatible.deb`，脚本按 tag 版本自动选择，见上文「上游 variant 命名互换」），下载后
-计算摘要，然后改写 PKGBUILD 中的四个值并逐条校验是否确实命中。`artifact_id` 本身不可变，
-故同一 `pkgver-pkgrel` 始终指向同一份字节。
+计算摘要，然后用这四个值替换 `PKGBUILD.in` 里的 `@PKGVER@` / `@PKGREL@` /
+`@ARTIFACT_ID@` / `@SHA256_X86_64@` 占位符，渲染出 `PKGBUILD`，并逐条校验填入值是否
+确实命中。渲染先写入临时文件再原子替换，中途失败不会留下半成品。`artifact_id` 本身
+不可变，故同一 `pkgver-pkgrel` 始终指向同一份字节。
 
 ```bash
-$ ./update-source.sh
+$ ./generate-pkgbuild.sh
   tag               v1.20.0-test
   run_number        713 (-> pkgver)
   run_attempt       1 (-> pkgrel)
@@ -216,7 +225,7 @@ GitHub artifact API 会**原样返回**上传的 `.deb`（上游以 `archive: fa
   请自行镜像该 `.deb`。
 - **钉住的 `_artifact_id` 可能失效。** 由于重跑会以新的 artifact id 重新上传，
   重跑之前钉下的 id 将不再对应当前构建。上游每次重跑后需重新执行
-  `update-source.sh --apply`；新的 attempt 会抬高 `pkgrel`，pacman 会将其识别为
+  `generate-pkgbuild.sh --apply`；新的 attempt 会抬高 `pkgrel`，pacman 会将其识别为
   一次正常升级。
 - **上游二进制固有告警。** 对构建产物跑 `namcap` 会报缺少 FULL RELRO / PIE、
   RUNPATH 指向 CI 工作区（`/home/runner/work/Bettbox/…`）、缺少 `so:` 依赖等。
@@ -225,4 +234,4 @@ GitHub artifact API 会**原样返回**上传的 `.deb`（上游以 `archive: fa
 - **未提供 `.nvchecker.toml`。** nvchecker 的 GitHub source 用 `use_max_tag` 可以
   跟踪 `-test` tag，但只能得到 `1.19.8` 这样的版本号，无法映射到 Actions
   `run_number`（`pkgver` 需要 `test700`），也感知不到同一 tag 的重推。更新检测
-  因此由 `update-source.sh` 承担。
+  因此由 `generate-pkgbuild.sh` 承担。
